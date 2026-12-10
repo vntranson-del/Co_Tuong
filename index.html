@@ -599,7 +599,7 @@
     </div>
 
     <div class="flex flex-wrap justify-end items-center gap-1.5 ml-auto">
-      <button id="btnOnline" type="button" class="wood-btn px-2.5 py-1 rounded-xl text-[11px] font-bold hidden">Chơi online</button>
+      <button id="btnOnline" type="button" class="wood-btn px-2.5 py-1 rounded-xl text-[11px] font-bold hidden">Chơi online<span id="onlineBadge" class="hidden ml-1 px-1.5 rounded-full bg-red-700 text-amber-100 animate-pulse"></span></button>
       <button id="btnMusicToggle" type="button" class="wood-btn px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1">
         <span id="musicIcon">🎵</span>
         <span id="musicLabel">Nhạc: Tắt</span>
@@ -769,6 +769,10 @@
       </button>
 
       <button id="btnResign" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Xin thua</button>
+
+      <button id="btnStart" type="button" class="wood-btn px-3 py-2 rounded-xl text-xs font-bold shrink-0 hidden">Bắt đầu</button>
+
+      <button id="btnChat" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Trò chuyện<span id="chatBadge" class="hidden ml-1 px-1.5 rounded-full bg-red-700 text-amber-100"></span></button>
     </div>
   </footer>
 
@@ -879,7 +883,7 @@
       <p id="lobbyMessage" class="hidden text-xs font-bold text-red-700 bg-red-100/90 border border-red-300 rounded-lg px-3 py-2 mb-3"></p>
       <div id="lobbyWaiting" class="hidden text-center">
         <p class="text-sm font-bold text-[#45210c] mb-1">Đang chờ đối thủ...</p>
-        <p class="text-xs text-[#5e381c] mb-4">Bảo bạn chơi đăng nhập, bấm "Chơi online" và chọn phòng của bạn. Giữ trang này mở.</p>
+        <p class="text-xs text-[#5e381c] mb-4">Bảo bạn chơi đăng nhập, bấm "Chơi online" và chọn phòng của bạn. Giữ trang này mở. Khi có người vào, bạn bấm "Bắt đầu" thì mới chạy giờ.</p>
         <button id="btnCancelRoom" type="button" class="px-3 py-2 rounded-lg border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold">Hủy phòng</button>
       </div>
       <div id="lobbyMain">
@@ -936,7 +940,23 @@
     </div>
   </div>
 
-    <!-- Hộp thoại xin đồng ý ván mới -->
+  <!-- Khung trò chuyện -->
+  <div id="chatPanel" class="fixed inset-x-0 bottom-0 z-40 hidden justify-center px-2 pb-2 pointer-events-none">
+    <div class="pointer-events-auto w-full max-w-[480px] rounded-2xl bg-gradient-to-b from-[#fff9ec] to-[#f0dcb9] border-2 border-[#b5833e] shadow-2xl p-3 flex flex-col" style="height:min(44dvh,360px)">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-sm font-bold text-[#45210c]">Trò chuyện</h3>
+        <button id="btnChatClose" type="button" class="px-3 py-1 rounded-lg border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold">Đóng</button>
+      </div>
+      <div id="chatList" class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5"></div>
+      <p id="chatError" class="hidden text-xs font-bold text-red-700 mt-1"></p>
+      <form id="chatForm" class="flex gap-2 mt-2">
+        <input id="chatInput" type="text" maxlength="200" autocomplete="off" placeholder="Nhập tin nhắn..." class="auth-input flex-1" />
+        <button type="submit" class="wood-btn px-4 rounded-xl text-xs font-bold">Gửi</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Hộp thoại xin đồng ý ván mới -->
   <div id="newGameModal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] hidden items-center justify-center p-4">
     <div class="w-full max-w-[350px] rounded-2xl bg-gradient-to-b from-[#fff9ec] to-[#f0dcb9] border-2 border-[#b5833e] shadow-2xl p-5 text-center">
       <h3 class="text-lg font-bold text-[#45210c] mb-1">Mời Chơi Ván Mới</h3>
@@ -1068,6 +1088,7 @@
         closeLobby();
         closePassword();
       }
+      syncBadgeTimer();
       if (!isAdmin()) closeAdmin();
 
       if (isAuthenticated()) {
@@ -1451,7 +1472,7 @@
           const { data, error } = await sb.rpc('game_get', { p_game: id });
           if (waitingRoom !== id) return;
           if (error) { setWaiting(null); showLobbyMessage(viError(error)); return; }
-          if (data.status === 'playing') enterOnline(data);
+          if (isTableOn(data.status)) enterOnline(data);
           else if (data.status !== 'waiting') setWaiting(null);
           return;
         }
@@ -1468,6 +1489,7 @@
     }
 
     function renderRooms(rooms) {
+      setBadge(rooms.length);
       const list = document.getElementById('roomList');
       if (!rooms.length) {
         list.replaceChildren(makeEl('p', 'text-xs text-center text-[#6e4626] py-3', 'Chưa có phòng nào. Hãy tạo phòng mới.'));
@@ -1496,7 +1518,7 @@
       try {
         const { data, error } = await sb.rpc(fn, args);
         if (error) showLobbyMessage(viError(error));
-        else if (data.status === 'playing') enterOnline(data);
+        else if (isTableOn(data.status)) enterOnline(data);
         else if (lobbyModalEl.classList.contains('hidden')) sb.rpc('game_cancel', { p_game: data.id }).then(() => {}, () => {});
         else setWaiting(data.id);
       } catch (err) {
@@ -1509,7 +1531,7 @@
     async function openGame(id) {
       const { data, error } = await sb.rpc('game_get', { p_game: id });
       if (error || !isAuthenticated()) return;
-      if (data.status === 'playing') enterOnline(data);
+      if (isTableOn(data.status)) enterOnline(data);
       else if (data.status === 'waiting') {
         if (lobbyModalEl.classList.contains('hidden')) openLobby();
         setWaiting(data.id);
@@ -1532,10 +1554,157 @@
       document.querySelector('body > footer').prepend(flip ? black : red);
     }
 
+    function isTableOn(status) { return status === 'ready' || status === 'playing'; }
+
+    /* ---------- Số bàn đang chờ hiện trên nút "Chơi online" ---------- */
+    let badgeTimer = null;
+
+    function setBadge(n) {
+      const el = document.getElementById('onlineBadge');
+      el.textContent = n;
+      el.classList.toggle('hidden', !(n > 0));
+    }
+
+    async function refreshBadge() {
+      if (!sb || !isAuthenticated() || document.hidden) return;
+      if (!lobbyModalEl.classList.contains('hidden') || lobbyBusy) return;
+      const busy = () => online && online.row && online.row.status !== 'finished';
+      if (busy()) return setBadge(0);
+      try {
+        const { data, error } = await sb.rpc('game_lobby');
+        if (error || !isAuthenticated()) return;
+        if (busy()) return setBadge(0);
+        setBadge(data.rooms.length);
+      } catch (e) {}
+    }
+
+    function syncBadgeTimer() {
+      if (isAuthenticated() && !badgeTimer) {
+        badgeTimer = setInterval(refreshBadge, 5000);
+        refreshBadge();
+      } else if (!isAuthenticated() && badgeTimer) {
+        clearInterval(badgeTimer);
+        badgeTimer = null;
+        setBadge(0);
+      }
+    }
+
+    /* ---------- Nút Bắt đầu và Trò chuyện ---------- */
+    const chatPanelEl = document.getElementById('chatPanel');
+
+    function syncOnlineControls() {
+      const row = online && online.row;
+      const isHost = Boolean(row && currentUser && row.host_id === currentUser.id);
+      document.getElementById('btnStart').classList.toggle('hidden', !(row && row.status === 'ready' && isHost));
+      document.getElementById('btnChat').classList.toggle('hidden', !online);
+      if (!online) showModal(chatPanelEl, false);
+      const badge = document.getElementById('chatBadge');
+      const unread = online ? online.chatUnread : 0;
+      badge.textContent = unread;
+      badge.classList.toggle('hidden', !(unread > 0) || !chatPanelEl.classList.contains('hidden'));
+    }
+
+    function renderChat() {
+      const list = document.getElementById('chatList');
+      const items = online ? online.chatItems : [];
+      const stick = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+      if (!items.length) {
+        list.replaceChildren(makeEl('p', 'text-xs text-center text-[#6e4626] py-4', 'Chưa có tin nhắn. Hãy chào đối thủ!'));
+      } else {
+        list.replaceChildren(...items.map(m => {
+          const mine = currentUser && m.sender_id === currentUser.id;
+          const bubble = makeEl('div', 'max-w-[85%] rounded-xl px-2.5 py-1.5 text-xs ' +
+            (mine ? 'self-end bg-[#f3d9a0] text-[#331908]' : 'self-start bg-white/90 text-[#331908] border border-[#d9c39a]'));
+          if (!mine) bubble.appendChild(makeEl('div', 'text-[10px] font-bold text-[#854b27] break-words', m.name));
+          bubble.appendChild(makeEl('div', 'break-words', m.body));
+          bubble.appendChild(makeEl('div', 'text-[9px] text-[#8a6a45] text-right',
+            new Date(m.at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })));
+          return bubble;
+        }));
+      }
+      if (stick) list.scrollTop = list.scrollHeight;
+      syncOnlineControls();
+    }
+
+    async function fetchChat(seq) {
+      const game = online;
+      if (!game || game.chatBusy || !sb) return;
+      game.chatBusy = true;
+      try {
+        const { data, error } = await sb.rpc('game_chat_list', { p_game: game.id, p_after: game.chatLast });
+        if (online !== game || error || !Array.isArray(data)) return;
+        if (seq !== undefined) game.chatSeq = seq;
+        if (data.length) {
+          game.chatLast = data[data.length - 1].id;
+          const incoming = data.filter(m => m.sender_id !== currentUser.id).length;
+          game.chatItems = game.chatItems.concat(data).slice(-200);
+          if (incoming && chatPanelEl.classList.contains('hidden')) {
+            game.chatUnread += incoming;
+            sfx.playSelect();
+          }
+          renderChat();
+        }
+      } catch (e) {
+      } finally {
+        game.chatBusy = false;
+      }
+    }
+
+    function openChat() {
+      if (!online) return;
+      online.chatUnread = 0;
+      showModal(chatPanelEl, true);
+      renderChat();
+      const list = document.getElementById('chatList');
+      list.scrollTop = list.scrollHeight;
+      document.getElementById('chatInput').focus();
+    }
+
+    function closeChat() {
+      showModal(chatPanelEl, false);
+      syncOnlineControls();
+    }
+
+    document.getElementById('btnChat').addEventListener('click', () => {
+      if (chatPanelEl.classList.contains('hidden')) openChat(); else closeChat();
+    });
+    document.getElementById('btnChatClose').addEventListener('click', closeChat);
+    document.getElementById('chatForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const game = online;
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!game || !text) return;
+      const errEl = document.getElementById('chatError');
+      errEl.classList.add('hidden');
+      input.value = '';
+      let failed = null;
+      try {
+        const { error } = await sb.rpc('game_chat_send', { p_game: game.id, p_body: text });
+        if (error) failed = viError(error);
+      } catch (err) {
+        failed = viError(err);
+      }
+      if (failed) {
+        errEl.textContent = failed;
+        errEl.classList.remove('hidden');
+        if (!input.value) input.value = text;
+      } else if (online === game) {
+        fetchChat();
+      }
+    });
+    document.getElementById('btnStart').addEventListener('click', () => {
+      sfx.playSelect();
+      onlineCall('game_start');
+    });
+
     function enterOnline(row) {
       stopOnline();
       const side = row.red_id === currentUser.id ? 'r' : 'b';
-      online = { id: row.id, side, version: 0, row: null, busy: false, localState: state };
+      online = { id: row.id, side, version: 0, row: null, busy: false, localState: state,
+        chatSeq: null, chatLast: 0, chatItems: [], chatUnread: 0, chatBusy: false, leaving: false };
+      if (row.status === 'ready' && row.host_id === currentUser.id) sfx.playCheck();
+      renderChat();
       setWaiting(null);
       closeLobby();
       closeAdmin();
@@ -1579,6 +1748,8 @@
       document.getElementById('btnResign').classList.add('hidden');
       statusPillEl.style.flexBasis = '';
       btnNewGameEl.disabled = !isAuthenticated();
+      syncOnlineControls();
+      refreshBadge();
     }
 
     function leaveOnline() {
@@ -1591,7 +1762,21 @@
     // Cập nhật bàn cờ theo dữ liệu máy chủ
     function applyGame(row, force) {
       if (!online || row.id !== online.id) return;
+      const seq = row.chat_seq || 0;
+      if (seq !== online.chatSeq) fetchChat(seq);
       if (row.version < online.version || (row.version === online.version && !force)) return;
+      if (row.status === 'cancelled' || row.status === 'waiting') {
+        const quiet = online.leaving;
+        const isHost = row.host_id === currentUser.id;
+        leaveOnline();
+        openLobby();
+        if (!quiet) {
+          showLobbyMessage(row.status === 'cancelled'
+            ? (isHost ? 'Bàn đã hết hạn nên bị hủy.' : 'Chủ bàn đã rời, bàn đã hủy.')
+            : (isHost ? 'Đối thủ đã rời bàn. Bàn của bạn đang chờ người khác.' : ''));
+        }
+        return;
+      }
       const prev = online.row;
       online.row = row;
       online.version = row.version;
@@ -1606,7 +1791,8 @@
         lastMove: row.last_move,
         history: [],
         inCheckSide: row.in_check,
-        gameOver: row.status !== 'playing',
+        gameOver: row.status === 'finished',
+        waitingStart: row.status === 'ready',
         winnerSide: row.winner,
         endReason: row.end_reason || '',
         pendingUndoFrom: row.undo_from
@@ -1614,22 +1800,21 @@
       selected = null;
       validMoves = [];
       lastBeepSec = null;
-      document.getElementById('btnResign').textContent = state.gameOver ? 'Rời bàn' : 'Xin thua';
+      document.getElementById('btnResign').textContent = (state.gameOver || state.waitingStart) ? 'Rời bàn' : 'Xin thua';
       if (moved) {
         if (row.in_check) sfx.playCheck(); else sfx.playMove();
       }
+      if (prev && prev.status === 'ready' && row.status === 'playing') sfx.playSelect();
       if (state.gameOver) showModal(undoModalEl, false);
       if (newRound) {
         showModal(gameOverModalEl, false);
         sfx.playSelect();
       }
       renderBoard();
-      if (newRound) {
-        statusPillEl.textContent = 'Ván mới bắt đầu!';
-      } else if (prev && prev.newgame_from === online.side && !row.newgame_from) {
+      if (!newRound && prev && prev.newgame_from === online.side && !row.newgame_from) {
         statusPillEl.textContent = row[online.side === 'r' ? 'black_left' : 'red_left']
           ? 'Đối phương đã rời bàn' : 'Đối phương chưa đồng ý ván mới';
-      } else if (prev && prev.undo_from === online.side && !row.undo_from && !state.gameOver) {
+      } else if (!newRound && prev && prev.undo_from === online.side && !row.undo_from && !state.gameOver) {
         statusPillEl.textContent = row.move_count < prev.move_count ? 'Đối phương đã đồng ý cho đi lại!' : 'Đối phương đã từ chối xin đi lại';
       }
       if (state.gameOver && (!prev || prev.status === 'playing' || newRound)) setTimeout(showGameOverModal, 320);
@@ -1686,7 +1871,7 @@
     document.getElementById('btnCancelRoom').addEventListener('click', () => {
       const id = waitingRoom;
       setWaiting(null);
-      if (id) sb.rpc('game_cancel', { p_game: id }).then(({ data }) => { if (data && data.status === 'playing') enterOnline(data); else pollLobby(); });
+      if (id) sb.rpc('game_cancel', { p_game: id }).then(({ data }) => { if (data && isTableOn(data.status)) enterOnline(data); else pollLobby(); });
     });
     document.getElementById('btnCreateRed').addEventListener('click', () => roomAction('game_create', { side: 'r' }));
     document.getElementById('btnCreateBlack').addEventListener('click', () => roomAction('game_create', { side: 'b' }));
@@ -2146,6 +2331,19 @@
         return;
       }
 
+      if (state.waitingStart) {
+        // Chủ bàn chưa bấm Bắt đầu: chưa chạy giờ
+        timerRedEl.classList.remove('timer-danger');
+        timerBlackEl.classList.remove('timer-danger');
+        timerRedEl.textContent = formatMMSS(TURN_LIMIT_SEC);
+        timerBlackEl.textContent = formatMMSS(TURN_LIMIT_SEC);
+        plaqueRedEl.classList.remove('active-turn');
+        plaqueBlackEl.classList.remove('active-turn');
+        statusRedEl.textContent = 'Sẵn sàng';
+        statusBlackEl.textContent = 'Sẵn sàng';
+        return;
+      }
+
       if (state.gameOver) {
         timerRedEl.classList.remove('timer-danger');
         timerBlackEl.classList.remove('timer-danger');
@@ -2321,7 +2519,7 @@
         btnUndoEl.disabled = true;
       }
 
-      if (online && !state.gameOver) {
+      if (online && !state.gameOver && !state.waitingStart) {
         const mine = state.turn === online.side;
         if (state.pendingUndoFrom) {
           statusPillEl.textContent = state.pendingUndoFrom === online.side ? 'Đang chờ đối phương trả lời...' : 'Đối phương xin đi lại';
@@ -2333,17 +2531,23 @@
         btnUndoEl.disabled = mine || Boolean(state.pendingUndoFrom) || Boolean(online.row.newgame_from)
           || online.row.move_count === 0 || online.row.undo_used;
       }
+      if (online && online.row && state.waitingStart) {
+        statusPillEl.textContent = online.row.host_id === currentUser.id
+          ? 'Đủ 2 người. Bấm Bắt đầu để chạy giờ' : 'Chờ chủ bàn bấm Bắt đầu';
+        btnUndoEl.disabled = true;
+      }
       if (online && online.row) {
         const row = online.row, red = online.side === 'r';
         const gone = row[red ? 'black_left' : 'red_left'];
         const asked = row[red ? 'red_asked' : 'black_asked'] === (state.gameOver ? -1 : row.move_count);
-        btnNewGameEl.disabled = gone || asked || Boolean(row.newgame_from) || Boolean(state.pendingUndoFrom);
+        btnNewGameEl.disabled = gone || asked || Boolean(row.newgame_from) || Boolean(state.pendingUndoFrom) || state.waitingStart;
         if (row.newgame_from === online.side) statusPillEl.textContent = 'Đang chờ đối phương đồng ý ván mới...';
         else if (gone) statusPillEl.textContent = 'Đối phương đã rời bàn';
       }
 
       syncUndoModalUI();
       syncNewGameUI();
+      syncOnlineControls();
       updateClocksAndPlaques();
     }
 
@@ -2414,7 +2618,7 @@
 
     function handleIntersectionClick(r, c) {
       if (!isAuthenticated() || state.gameOver || state.pendingUndoFrom) return;
-      if (online && (online.busy || state.turn !== online.side)) return;
+      if (online && (online.busy || state.waitingStart || state.turn !== online.side)) return;
       const clicked = state.board[r][c];
 
       if (clicked && sideOf(clicked) === state.turn) {
@@ -2535,6 +2739,11 @@
     document.getElementById('btnResign').addEventListener('click', () => {
       if (!online) return;
       if (state.gameOver) return leaveOnline();
+      if (state.waitingStart) {
+        // Rời bàn khi chưa bắt đầu: không cần hỏi lại
+        online.leaving = true;
+        return onlineCall('game_resign');
+      }
       if (confirm('Bạn chắc chắn muốn xin thua ván này?')) onlineCall('game_resign');
     });
     document.getElementById('btnModalNewGame').addEventListener('click', () => {
