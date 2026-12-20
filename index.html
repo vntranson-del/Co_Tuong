@@ -770,6 +770,8 @@
 
       <button id="btnResign" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Xin thua</button>
 
+      <button id="btnDraw" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Cầu hòa</button>
+
       <button id="btnStart" type="button" class="wood-btn px-3 py-2 rounded-xl text-xs font-bold shrink-0 hidden">Bắt đầu</button>
 
       <button id="btnChat" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Trò chuyện<span id="chatBadge" class="hidden ml-1 px-1.5 rounded-full bg-red-700 text-amber-100"></span></button>
@@ -915,6 +917,19 @@
         <button id="btnAcceptUndo" type="button" class="flex-1 wood-btn py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm">
           Đồng ý
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hộp thoại đối phương cầu hòa -->
+  <div id="drawConfirmModal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] hidden items-center justify-center p-4">
+    <div class="w-full max-w-[350px] rounded-2xl bg-gradient-to-b from-[#fff9ec] to-[#f0dcb9] border-2 border-[#b5833e] shadow-2xl p-5 text-center">
+      <div class="w-12 h-12 mx-auto mb-2.5 rounded-full bg-[#6b3919] text-[#fce29c] border-2 border-[#d9a75a] flex items-center justify-center hanzi-font text-2xl shadow">和</div>
+      <h3 class="text-lg font-bold text-[#45210c] mb-1">Đối Phương Cầu Hòa</h3>
+      <p id="drawConfirmDesc" class="text-xs sm:text-sm text-[#5e381c] leading-relaxed mb-5">Đối phương muốn hòa cờ. Bạn có đồng ý không?</p>
+      <div class="flex gap-3 justify-center">
+        <button id="btnRejectDraw" type="button" class="flex-1 py-2.5 px-3 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] font-bold text-xs sm:text-sm hover:bg-[#d9be94] transition">Từ chối</button>
+        <button id="btnAcceptDraw" type="button" class="flex-1 wood-btn py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm">Đồng ý hòa</button>
       </div>
     </div>
   </div>
@@ -1139,7 +1154,7 @@
       if (changed) {
         syncAuthGateUI();
         if (!wasAllowed && isAuthenticated()) {
-          if (state.gameOver && state.winnerSide) showGameOverModal();
+          if (state.gameOver) showGameOverModal();
           resumeOnline();
         }
       }
@@ -1464,7 +1479,7 @@
     }
 
     async function pollLobby() {
-      if (!isAuthenticated() || lobbyBusy || online && !online.row.winner) return;
+      if (!isAuthenticated() || lobbyBusy || online && online.row.status !== 'finished') return;
       lobbyBusy = true;
       try {
         if (waitingRoom) {
@@ -1592,12 +1607,40 @@
     /* ---------- Nút Bắt đầu và Trò chuyện ---------- */
     const chatPanelEl = document.getElementById('chatPanel');
 
+    function drawPending() {
+      const row = online && online.row;
+      return Boolean(row && row.status === 'playing' && row.draw_from && row.draw_expires
+        && Date.parse(row.draw_expires) - (online.offset || 0) > Date.now());
+    }
+
+    function syncDrawUI() {
+      clearTimeout(online && online.drawTimer);
+      const modal = document.getElementById('drawConfirmModal');
+      const pending = drawPending();
+      const show = pending && online.row.draw_from !== online.side;
+      modal.classList.toggle('hidden', !show);
+      modal.classList.toggle('flex', show);
+      if (pending) {
+        online.drawTimer = setTimeout(() => { if (online) { syncDrawUI(); syncOnlineControls(); } },
+          Math.max(200, Date.parse(online.row.draw_expires) - online.offset - Date.now() + 100));
+      }
+    }
+
     function syncOnlineControls() {
       const row = online && online.row;
+      const canDraw = Boolean(row && row.status === 'playing');
+      const btnDraw = document.getElementById('btnDraw');
+      btnDraw.classList.toggle('hidden', !canDraw);
+      btnDraw.disabled = !canDraw || drawPending() || Boolean(row.undo_from) || row.move_count < 2
+        || row.move_count <= (online.side === 'r' ? row.draw_mc_r : row.draw_mc_b);
       const isHost = Boolean(row && currentUser && row.host_id === currentUser.id);
       document.getElementById('btnStart').classList.toggle('hidden', !(row && row.status === 'ready' && isHost));
       document.getElementById('btnChat').classList.toggle('hidden', !online);
-      if (!online) showModal(chatPanelEl, false);
+      if (!online) {
+        showModal(chatPanelEl, false);
+        const dm = document.getElementById('drawConfirmModal');
+        dm.classList.add('hidden'); dm.classList.remove('flex');
+      }
       const badge = document.getElementById('chatBadge');
       const unread = online ? online.chatUnread : 0;
       badge.textContent = unread;
@@ -1693,6 +1736,11 @@
         fetchChat();
       }
     });
+    document.getElementById('btnDraw').addEventListener('click', () => {
+      if (confirm('Gửi lời cầu hòa cho đối phương?')) onlineCall('game_draw_request');
+    });
+    document.getElementById('btnAcceptDraw').addEventListener('click', () => onlineCall('game_draw_respond', { accept: true }));
+    document.getElementById('btnRejectDraw').addEventListener('click', () => onlineCall('game_draw_respond', { accept: false }));
     document.getElementById('btnStart').addEventListener('click', () => {
       sfx.playSelect();
       onlineCall('game_start');
@@ -1781,6 +1829,7 @@
       online.row = row;
       online.version = row.version;
       const offset = Date.parse(row.server_now) - Date.now();
+      online.offset = offset;
       const newRound = Boolean(prev) && row.round !== prev.round;
       const moved = prev && !newRound && row.move_count !== (online.shownMoves ?? prev.move_count);
       online.shownMoves = row.move_count;
@@ -1814,6 +1863,8 @@
       if (!newRound && prev && prev.newgame_from === online.side && !row.newgame_from) {
         statusPillEl.textContent = row[online.side === 'r' ? 'black_left' : 'red_left']
           ? 'Đối phương đã rời bàn' : 'Đối phương chưa đồng ý ván mới';
+      } else if (!newRound && prev && prev.draw_from === online.side && !row.draw_from && row.status === 'playing') {
+        statusPillEl.textContent = 'Đối phương từ chối hòa';
       } else if (!newRound && prev && prev.undo_from === online.side && !row.undo_from && !state.gameOver) {
         statusPillEl.textContent = row.move_count < prev.move_count ? 'Đối phương đã đồng ý cho đi lại!' : 'Đối phương đã từ chối xin đi lại';
       }
@@ -2310,7 +2361,10 @@
       const title = document.getElementById('gameOverTitle');
       const reason = document.getElementById('gameOverReason');
 
-      if (state.winnerSide === 'r') {
+      if (!state.winnerSide) {
+        icon.className = 'w-16 h-16 mx-auto mb-3 rounded-full bg-[#6b3919] text-[#fff4dc] border-2 border-[#fce29c] flex items-center justify-center hanzi-font text-3xl shadow-lg';
+        title.textContent = 'Hai Bên Hòa Cờ';
+      } else if (state.winnerSide === 'r') {
         icon.className = 'w-16 h-16 mx-auto mb-3 rounded-full bg-[#9e1b18] text-[#fff4dc] border-2 border-[#fce29c] flex items-center justify-center hanzi-font text-3xl shadow-lg';
         title.textContent = 'Bên Đỏ Chiến Thắng!';
       } else {
@@ -2349,8 +2403,8 @@
         timerBlackEl.classList.remove('timer-danger');
         plaqueRedEl.classList.remove('active-turn');
         plaqueBlackEl.classList.remove('active-turn');
-        statusRedEl.textContent = state.winnerSide === 'r' ? 'Thắng cuộc' : 'Thua cuộc';
-        statusBlackEl.textContent = state.winnerSide === 'b' ? 'Thắng cuộc' : 'Thua cuộc';
+        statusRedEl.textContent = !state.winnerSide ? 'Hòa' : state.winnerSide === 'r' ? 'Thắng cuộc' : 'Thua cuộc';
+        statusBlackEl.textContent = !state.winnerSide ? 'Hòa' : state.winnerSide === 'b' ? 'Thắng cuộc' : 'Thua cuộc';
         return;
       }
 
@@ -2528,6 +2582,10 @@
             ? (mine ? 'Bạn đang bị chiếu tướng!' : 'Đối phương đang bị chiếu!')
             : (mine ? 'Đến lượt bạn (90s)' : 'Chờ đối phương đi');
         }
+        if (drawPending() && !state.pendingUndoFrom) {
+          statusPillEl.textContent = online.row.draw_from === online.side
+            ? 'Đã cầu hòa, chờ đối phương trả lời...' : 'Đối phương cầu hòa';
+        }
         btnUndoEl.disabled = mine || Boolean(state.pendingUndoFrom) || Boolean(online.row.newgame_from)
           || online.row.move_count === 0 || online.row.undo_used;
       }
@@ -2547,6 +2605,7 @@
 
       syncUndoModalUI();
       syncNewGameUI();
+      if (online) syncDrawUI();
       syncOnlineControls();
       updateClocksAndPlaques();
     }
