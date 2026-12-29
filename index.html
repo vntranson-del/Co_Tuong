@@ -657,6 +657,7 @@
 
         <div class="wooden-inner-bevel">
           <div id="boardSurface" class="board-surface">
+            <button id="btnStart" type="button" class="wood-btn hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-8 py-3 rounded-2xl text-base font-bold shadow-2xl animate-pulse">Bắt đầu</button>
             <svg id="boardGridSvg" class="w-full h-full block" viewBox="0 0 900 1000" xmlns="http://www.w3.org/2000/svg">
               <rect x="43" y="43" width="814" height="914" fill="none" stroke="#472611" stroke-width="4.5"/>
               <rect x="50" y="50" width="800" height="900" fill="none" stroke="#472611" stroke-width="2.2"/>
@@ -771,8 +772,6 @@
       <button id="btnResign" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Xin thua</button>
 
       <button id="btnDraw" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Cầu hòa</button>
-
-      <button id="btnStart" type="button" class="wood-btn px-3 py-2 rounded-xl text-xs font-bold shrink-0 hidden">Bắt đầu</button>
 
       <button id="btnChat" type="button" class="px-3 py-2 rounded-xl border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold shrink-0 hidden">Trò chuyện<span id="chatBadge" class="hidden ml-1 px-1.5 rounded-full bg-red-700 text-amber-100"></span></button>
     </div>
@@ -896,6 +895,8 @@
         </div>
         <p class="text-xs font-bold text-[#45210c] mb-1.5">Phòng đang chờ</p>
         <div id="roomList" class="flex flex-col gap-2"></div>
+        <p class="text-xs font-bold text-[#45210c] mt-4 mb-1.5">Ván đang chơi (bấm để xem)</p>
+        <div id="liveList" class="flex flex-col gap-2"></div>
       </div>
     </div>
   </div>
@@ -1428,7 +1429,7 @@
       let desc = '';
       if (online) {
         const from = online.row && online.row.newgame_from;
-        if (from && from !== online.side) {
+        if (from && from !== online.side && !online.spectator) {
           desc = state.gameOver
             ? 'Đối phương mời bạn chơi ván mới. Bạn có đồng ý không?'
             : 'Đối phương muốn bỏ ván này (không tính thắng thua) để chơi ván mới. Bạn có đồng ý không?';
@@ -1496,10 +1497,44 @@
         if (lobbyModalEl.classList.contains('hidden') || waitingRoom) return;
         if (data.mine) return await openGame(data.mine);
         renderRooms(data.rooms);
+        renderLive(data.live || []);
       } catch (err) {
         showLobbyMessage(viError(err));
       } finally {
         lobbyBusy = false;
+      }
+    }
+
+    function renderLive(list) {
+      const box = document.getElementById('liveList');
+      if (!list.length) {
+        box.replaceChildren(makeEl('p', 'text-xs text-center text-[#6e4626] py-3', 'Chưa có ván nào đang chơi.'));
+        return;
+      }
+      box.replaceChildren(...list.map(g => {
+        const card = makeEl('div', 'flex items-center justify-between gap-2 rounded-xl border border-[#b5833e]/70 bg-[#fffaf0]/90 p-2.5');
+        const info = makeEl('div', 'min-w-0');
+        info.append(
+          makeEl('div', 'text-sm font-bold text-[#331908] break-words', `${g.red_name} (Đỏ) - ${g.black_name} (Đen)`),
+          makeEl('div', 'text-[11px] text-[#6e4626]', `Đã đi ${g.move_count} nước`)
+        );
+        const btn = makeEl('button', 'shrink-0 px-3 py-1.5 rounded-lg border border-[#8f6d46] bg-[#e6d1ae] text-[#45210c] text-xs font-bold', 'Xem');
+        btn.type = 'button';
+        btn.addEventListener('click', () => watchGame(g.id));
+        card.append(info, btn);
+        return card;
+      }));
+    }
+
+    async function watchGame(id) {
+      showLobbyMessage('');
+      sfx.playSelect();
+      try {
+        const { data, error } = await sb.rpc('game_watch', { p_game: id });
+        if (error) showLobbyMessage(viError(error));
+        else enterOnline(data, true);
+      } catch (err) {
+        showLobbyMessage(viError(err));
       }
     }
 
@@ -1617,7 +1652,7 @@
       clearTimeout(online && online.drawTimer);
       const modal = document.getElementById('drawConfirmModal');
       const pending = drawPending();
-      const show = pending && online.row.draw_from !== online.side;
+      const show = pending && !online.spectator && online.row.draw_from !== online.side;
       modal.classList.toggle('hidden', !show);
       modal.classList.toggle('flex', show);
       if (pending) {
@@ -1628,14 +1663,14 @@
 
     function syncOnlineControls() {
       const row = online && online.row;
-      const canDraw = Boolean(row && row.status === 'playing');
+      const canDraw = Boolean(row && row.status === 'playing' && !online.spectator);
       const btnDraw = document.getElementById('btnDraw');
       btnDraw.classList.toggle('hidden', !canDraw);
       btnDraw.disabled = !canDraw || drawPending() || Boolean(row.undo_from) || row.move_count < 2
         || row.move_count <= (online.side === 'r' ? row.draw_mc_r : row.draw_mc_b);
       const isHost = Boolean(row && currentUser && row.host_id === currentUser.id);
-      document.getElementById('btnStart').classList.toggle('hidden', !(row && row.status === 'ready' && isHost));
-      document.getElementById('btnChat').classList.toggle('hidden', !online);
+      document.getElementById('btnStart').classList.toggle('hidden', !(row && row.status === 'ready' && isHost && !online.spectator));
+      document.getElementById('btnChat').classList.toggle('hidden', !online || online.spectator);
       if (!online) {
         showModal(chatPanelEl, false);
         const dm = document.getElementById('drawConfirmModal');
@@ -1746,12 +1781,12 @@
       onlineCall('game_start');
     });
 
-    function enterOnline(row) {
+    function enterOnline(row, spectator) {
       stopOnline();
-      const side = row.red_id === currentUser.id ? 'r' : 'b';
-      online = { id: row.id, side, version: 0, row: null, busy: false, localState: state,
+      const side = spectator ? 'r' : (row.red_id === currentUser.id ? 'r' : 'b');
+      online = { id: row.id, side, spectator: Boolean(spectator), version: 0, row: null, busy: false, localState: state,
         chatSeq: null, chatLast: 0, chatItems: [], chatUnread: 0, chatBusy: false, leaving: false };
-      if (row.status === 'ready' && row.host_id === currentUser.id) sfx.playCheck();
+      if (!spectator && row.status === 'ready' && row.host_id === currentUser.id) sfx.playCheck();
       renderChat();
       setWaiting(null);
       closeLobby();
@@ -1761,14 +1796,15 @@
       lastBeepSec = null;
       showModal(gameOverModalEl, false);
       setBoardFlipped(side === 'b');
-      document.getElementById('redName').textContent = `${row.red_name} (Đỏ)${side === 'r' ? ' - Bạn' : ''}`;
-      document.getElementById('blackName').textContent = `${row.black_name} (Đen)${side === 'b' ? ' - Bạn' : ''}`;
+      document.getElementById('redName').textContent = `${row.red_name} (Đỏ)${!spectator && side === 'r' ? ' - Bạn' : ''}`;
+      document.getElementById('blackName').textContent = `${row.black_name} (Đen)${!spectator && side === 'b' ? ' - Bạn' : ''}`;
       document.getElementById('btnModalNewGame').textContent = 'Mời chơi lại';
       document.getElementById('btnResign').classList.remove('hidden');
       statusPillEl.style.flexBasis = '100%';
       localNewGameAsk = false;
       applyGame(row);
       online.poll = setInterval(fetchGame, 2000);
+      if (spectator) return;
       online.channel = sb.channel(`game-${row.id}`)
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: `id=eq.${row.id}` }, () => fetchGame())
         .subscribe();
@@ -1801,7 +1837,7 @@
     }
 
     function leaveOnline() {
-      if (online && state.gameOver) sb.rpc('game_leave', { p_game: online.id }).then(() => {}, () => {});
+      if (online && state.gameOver && !online.spectator) sb.rpc('game_leave', { p_game: online.id }).then(() => {}, () => {});
       stopOnline();
       saveState();
       renderBoard();
@@ -1811,10 +1847,10 @@
     function applyGame(row, force) {
       if (!online || row.id !== online.id) return;
       const seq = row.chat_seq || 0;
-      if (seq !== online.chatSeq) fetchChat(seq);
+      if (!online.spectator && seq !== online.chatSeq) fetchChat(seq);
       if (row.version < online.version || (row.version === online.version && !force)) return;
       if (row.status === 'cancelled' || row.status === 'waiting') {
-        const quiet = online.leaving;
+        const quiet = online.leaving || online.spectator;
         const isHost = row.host_id === currentUser.id;
         leaveOnline();
         openLobby();
@@ -1849,7 +1885,7 @@
       selected = null;
       validMoves = [];
       lastBeepSec = null;
-      document.getElementById('btnResign').textContent = (state.gameOver || state.waitingStart) ? 'Rời bàn' : 'Xin thua';
+      document.getElementById('btnResign').textContent = online.spectator ? 'Rời xem' : (state.gameOver || state.waitingStart) ? 'Rời bàn' : 'Xin thua';
       if (moved) {
         if (row.in_check) sfx.playCheck(); else sfx.playMove();
       }
@@ -1875,10 +1911,11 @@
       const game = online;
       if (!game || game.busy) return;
       try {
-        const { data, error } = await sb.rpc('game_get', { p_game: game.id });
+        const { data, error } = await sb.rpc(game.spectator ? 'game_watch' : 'game_get', { p_game: game.id });
         if (online !== game || game.busy) return;
         if (error) {
-          if (/Không tìm thấy/.test(error.message)) { leaveOnline(); statusPillEl.textContent = 'Ván online không còn tồn tại'; }
+          if (game.spectator && /không còn để xem/.test(error.message)) { leaveOnline(); openLobby(); showLobbyMessage('Ván này đã kết thúc.'); }
+          else if (/Không tìm thấy/.test(error.message)) { leaveOnline(); statusPillEl.textContent = 'Ván online không còn tồn tại'; }
           else statusPillEl.textContent = viError(error);
           return;
         }
@@ -1911,7 +1948,7 @@
     }
 
     document.getElementById('btnOnline').addEventListener('click', () => {
-      if (online && !state.gameOver) {
+      if (online && !state.gameOver && !online.spectator) {
         statusPillEl.textContent = 'Bạn đang trong ván online';
         return;
       }
@@ -2372,6 +2409,7 @@
         title.textContent = 'Bên Đen Chiến Thắng!';
       }
       reason.textContent = state.endReason;
+      document.getElementById('btnModalNewGame').classList.toggle('hidden', Boolean(online && online.spectator));
       gameOverModalEl.classList.remove('hidden');
       gameOverModalEl.classList.add('flex');
     }
@@ -2471,7 +2509,7 @@
     }
 
     function syncUndoModalUI() {
-      if (isAuthenticated() && state.pendingUndoFrom && !state.gameOver && !(online && online.side === state.pendingUndoFrom)) {
+      if (isAuthenticated() && state.pendingUndoFrom && !state.gameOver && !(online && (online.spectator || online.side === state.pendingUndoFrom))) {
         const requester = state.pendingUndoFrom === 'r' ? 'Bên Đỏ' : 'Bên Đen';
         const approver = state.pendingUndoFrom === 'r' ? 'Bên Đen' : 'Bên Đỏ';
         undoDescEl.textContent = `${requester} muốn xin đi lại nước vừa rồi. Chờ ${approver} xác nhận:`;
@@ -2603,6 +2641,20 @@
         else if (gone) statusPillEl.textContent = 'Đối phương đã rời bàn';
       }
 
+      if (online && online.spectator) {
+        // Người xem: chỉ xem, không bấm được gì
+        const name = state.turn === 'r' ? 'Đỏ' : 'Đen';
+        if (state.gameOver) statusPillEl.textContent = 'Ván đã kết thúc. ' + (state.endReason || '');
+        else if (state.waitingStart) statusPillEl.textContent = 'Chờ chủ bàn bấm Bắt đầu';
+        else if (state.pendingUndoFrom) statusPillEl.textContent = 'Có bên đang xin đi lại';
+        else if (drawPending()) statusPillEl.textContent = 'Có bên đang cầu hòa';
+        else statusPillEl.textContent = state.inCheckSide
+          ? `Bên ${state.inCheckSide === 'r' ? 'Đỏ' : 'Đen'} đang bị chiếu! Đang xem: lượt ${name}`
+          : `Đang xem: đến lượt bên ${name}`;
+        btnUndoEl.disabled = true;
+        btnNewGameEl.disabled = true;
+      }
+
       syncUndoModalUI();
       syncNewGameUI();
       if (online) syncDrawUI();
@@ -2677,7 +2729,7 @@
 
     function handleIntersectionClick(r, c) {
       if (!isAuthenticated() || state.gameOver || state.pendingUndoFrom) return;
-      if (online && (online.busy || state.waitingStart || state.turn !== online.side)) return;
+      if (online && (online.spectator || online.busy || state.waitingStart || state.turn !== online.side)) return;
       const clicked = state.board[r][c];
 
       if (clicked && sideOf(clicked) === state.turn) {
@@ -2797,7 +2849,7 @@
     document.getElementById('btnRejectNewGame').addEventListener('click', () => answerNewGame(false));
     document.getElementById('btnResign').addEventListener('click', () => {
       if (!online) return;
-      if (state.gameOver) return leaveOnline();
+      if (state.gameOver || online.spectator) return leaveOnline();
       if (state.waitingStart) {
         // Rời bàn khi chưa bắt đầu: không cần hỏi lại
         online.leaving = true;
